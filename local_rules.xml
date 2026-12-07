@@ -1,0 +1,148 @@
+<!-- ======================================================================
+     Wazuh Custom Rules: Autonomous Sub-5-Minute SOAR Kill-Switch Engine
+     Mount to: /var/ossec/etc/rules/local_rules.xml
+     Rule ID Range: 100100 - 100115 (MITRE ATT&CK Mapped)
+     ====================================================================== -->
+
+<group name="soar_killswitch,autonomous_ir,">
+
+  <!-- Parent rule matching all JSON events emitted by soar_killswitch -->
+  <rule id="100100" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="program">^soar_killswitch$</field>
+    <description>SOAR Kill-Switch Engine telemetry event: $(event_type)</description>
+  </rule>
+
+  <!-- Baseline benign application traffic (informational, suppressed from high-severity feeds) -->
+  <rule id="100101" level="1">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^BASELINE_</field>
+    <description>SOAR Baseline benign traffic from $(src_ip) on $(endpoint)</description>
+    <group>baseline,http_access,</group>
+  </rule>
+
+  <!-- Stage 1: Discovery (TA0007 - T1046 / T1083) -->
+  <rule id="100102" level="6">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^RECON_DIRECTORY_PORT_SCAN$</field>
+    <description>SOAR Stage 1 [Discovery]: Automated probe from $(src_ip) targeting $(endpoint)</description>
+    <mitre>
+      <id>T1046</id>
+      <id>T1083</id>
+    </mitre>
+    <group>recon,discovery,killchain_stage1,</group>
+  </rule>
+
+  <!-- Stage 2: Credential Access via SQLi / Token Theft (TA0006 - T1528 / T1212) -->
+  <rule id="100103" level="10">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^SQLI_CREDENTIAL_TOKEN_THEFT$</field>
+    <description>SOAR Stage 2 [Credential Access]: SQLi bearer token theft by $(src_ip) affecting account $(user_account)</description>
+    <mitre>
+      <id>T1528</id>
+      <id>T1212</id>
+    </mitre>
+    <group>sqli,credential_access,killchain_stage2,pci_dss_6.5.1,</group>
+  </rule>
+
+  <!-- Stage 3: Lateral Movement via Stolen Token (TA0008 - T1550.001) -->
+  <rule id="100104" level="11">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^INTERNAL_LATERAL_PIVOT$</field>
+    <description>SOAR Stage 3 [Lateral Movement]: Internal API pivot from $(src_ip) using token $(token_id) ($(user_account))</description>
+    <mitre>
+      <id>T1550.001</id>
+    </mitre>
+    <group>lateral_movement,token_abuse,killchain_stage3,</group>
+  </rule>
+
+  <!-- Stage 4: Collection - Bulk Customer PII Staging (TA0009 - T1213) -->
+  <rule id="100105" level="12">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^BULK_RECORD_COLLECTION$</field>
+    <description>SOAR Stage 4 [Collection]: Bulk synthetic PII staging by $(user_account) from $(src_ip)</description>
+    <mitre>
+      <id>T1213</id>
+    </mitre>
+    <group>collection,data_staging,killchain_stage4,</group>
+  </rule>
+
+  <!-- Stage 5: Exfiltration Succeeded (TA0010 - T1041) - Critical escalation -->
+  <rule id="100106" level="15">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^BULK_DATABASE_EXFILTRATION$</field>
+    <description>CRITICAL: Uncontained bulk database exfiltration completed by $(user_account) from $(src_ip)</description>
+    <mitre>
+      <id>T1041</id>
+    </mitre>
+    <group>exfiltration,data_loss,killchain_stage5,gdpr_IV_33,</group>
+  </rule>
+
+  <!-- Backup Wazuh-native frequency correlation (3+ discovery probes in 30s) -->
+  <rule id="100107" level="8" frequency="3" timeframe="30">
+    <if_matched_sid>100102</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>SOAR High-Velocity Reconnaissance Burst: 3+ discovery probes from $(src_ip) within 30 seconds</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+    <group>recon_burst,high_velocity,</group>
+  </rule>
+
+  <!-- Autonomous Kill-Switch Triggered (Live Surgical Containment) -->
+  <rule id="100108" level="14">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^SOAR_KILLSWITCH_TRIGGERED$</field>
+    <description>SOAR KILL-SWITCH TRIGGERED [$(incident_id)]: $(mitre.distinct_tactic_count) tactics in $(correlation.elapsed_seconds)s (V=$(correlation.velocity_tactics_per_min) tpm) — contained in $(soar.execution_latency_ms) ms</description>
+    <mitre>
+      <id>T1046</id>
+      <id>T1528</id>
+      <id>T1550.001</id>
+    </mitre>
+    <group>soar_containment,killswitch_triggered,sub5min_sla,</group>
+  </rule>
+
+  <!-- Autonomous Kill-Switch Dry-Run Simulation -->
+  <rule id="100109" level="9">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^SOAR_KILLSWITCH_DRYRUN$</field>
+    <description>SOAR KILL-SWITCH DRY-RUN [$(incident_id)]: Would contain $(src_ip) / $(user_account) (V=$(correlation.velocity_tactics_per_min) tpm)</description>
+    <group>soar_containment,dry_run,</group>
+  </rule>
+
+  <!-- Safety Allowlist Suppression Audit Alert -->
+  <rule id="100110" level="7">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^ALLOWLIST_SUPPRESSED_CONTAINMENT$</field>
+    <description>SOAR SAFETY GUARDRAIL: Containment suppressed for allowlisted entity $(src_ip) ($(user_account)) — $(mitre.distinct_tactic_count) tactics observed</description>
+    <group>soar_safety,allowlist_audit,</group>
+  </rule>
+
+  <!-- Exfiltration Attempt Blocked Post-Containment -->
+  <rule id="100111" level="12">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^EXFILTRATION_BLOCKED$</field>
+    <description>EXFILTRATION PREVENTED [$(incident_id)]: Blocked bulk export request from $(src_ip) ($(user_account))</description>
+    <mitre>
+      <id>T1041</id>
+    </mitre>
+    <group>exfiltration_blocked,containment_verified,</group>
+  </rule>
+
+  <!-- One-Click Containment Rollback Audit Event -->
+  <rule id="100112" level="7">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^CONTAINMENT_ROLLED_BACK$</field>
+    <description>SOAR ROLLBACK [$(incident_id)]: Containment reversed by $(soar.operator) in $(soar.execution_latency_ms) ms</description>
+    <group>soar_rollback,change_audit,</group>
+  </rule>
+
+  <!-- Contained Entity Repeated Request Dropped -->
+  <rule id="100113" level="4">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^CONTAINED_REQUEST_DROPPED$</field>
+    <description>SOAR Enforcement: Dropped request from already-contained entity $(src_ip) on $(endpoint)</description>
+    <group>soar_enforcement,</group>
+  </rule>
+
+</group>

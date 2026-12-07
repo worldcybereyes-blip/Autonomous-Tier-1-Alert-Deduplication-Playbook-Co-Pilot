@@ -1,0 +1,24 @@
+<!-- ======================================================================
+     Wazuh Custom Decoders: Autonomous Sub-5-Minute SOAR Kill-Switch Engine
+     Mount to: /var/ossec/etc/decoders/local_decoder.xml
+
+     Note: Wazuh's built-in JSON decoder handles pure NDJSON lines emitted to
+     /var/log/soar_killswitch/alerts.json (<log_format>json</log_format>).
+     The custom decoder below handles optional syslog-wrapped lines prefixed
+     with "soar_killswitch:" as well as extracting the embedded JSON body.
+     ====================================================================== -->
+
+<decoder name="soar_killswitch_syslog">
+  <program_name>^soar_killswitch$</program_name>
+</decoder>
+
+<decoder name="soar_killswitch_syslog_json">
+  <parent>soar_killswitch_syslog</parent>
+  <plugin_decoder>JSON_Decoder</plugin_decoder>
+</decoder>
+
+<decoder name="soar_killswitch_kv">
+  <prematch>^SOAR_KILLSWITCH </prematch>
+  <regex offset="after_prematch">incident=(\S+) event=(\S+) src_ip=(\S+) velocity=(\S+) latency_ms=(\S+)</regex>
+  <order>incident_id, event_type, srcip, correlation.velocity_tactics_per_min, soar.execution_latency_ms</order>
+</decoder>
